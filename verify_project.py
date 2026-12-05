@@ -87,7 +87,7 @@ def check_streamlit(snapshot: dict) -> None:
 
     app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
     assert not app.exception, [error.value for error in app.exception]
-    assert [tab.label for tab in app.tabs] == ["Company forecast", "Model evidence", "Concepts & help", "Sources & AI", "Python source"]
+    assert [tab.label for tab in app.tabs] == ["Company forecast", "Model evidence", "Concepts & help", "Sources", "Code"]
     visited = []
     for code in CATEGORIES:
         app.selectbox(key="category").set_value(code).run()
