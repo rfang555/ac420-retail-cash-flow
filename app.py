@@ -265,7 +265,7 @@ def main() -> None:
     st.markdown('<div class="eyebrow">AC420 / COMPANY FORECAST</div>', unsafe_allow_html=True)
     st.title("Retail cash-flow forecast")
     st.write("How much operating cash could a retailer generate for each dollar of revenue next year?")
-    forecast_tab, evidence_tab, help_tab, sources_tab, code_tab = st.tabs(["Company forecast", "Model evidence", "Concepts & help", "Sources & AI", "Python source"])
+    forecast_tab, evidence_tab, help_tab, sources_tab, code_tab = st.tabs(["Company forecast", "Model evidence", "Concepts & help", "Sources", "Code"])
     with forecast_tab:
         forecast_view(bundle, ticker, raw, retrieved, source_mode)
     with evidence_tab:
