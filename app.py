@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,8 @@ import streamlit as st
 
 from retail_cash_flow_data import CATEGORIES, FEATURES, FEATURE_LABELS
 from retail_cash_flow_model import predict
-from retail_cash_flow_yahoo import COMPANIES, FIELD_MAP, SOURCE_NOTES, decode_frame, fetch_annual, with_features
+from retail_cash_flow_yahoo import FIELD_MAP, SOURCE_NOTES, decode_frame, load_company, normalize_ticker, with_features
+from retail_interactions import comparison_rows, historical_examples, latest_inputs, scenario_results
 
 ROOT = Path(__file__).resolve().parent
 NAVY, TEAL, MUTED = "#17324D", "#007F79", "#67788A"
@@ -52,17 +54,20 @@ def format_ratio(feature: str, value: float) -> str:
     return f"{value:.2f}×" if feature == "current_ratio" else f"{value:.2%}"
 
 
-def forecast_view(bundle: dict, ticker: str, raw: pd.DataFrame, retrieved: str, source_mode: str) -> None:
+def forecast_view(bundle: dict, ticker: str, company: dict, source_mode: str) -> None:
+    raw, retrieved = decode_frame(company["records"]), company["retrieved_at_utc"]
     data = with_features(raw)
     latest = data.iloc[-1]
-    model = bundle["models"][str(COMPANIES[ticker]["category_code"])]
-    st.subheader(f"{COMPANIES[ticker]['name']} · {ticker}")
+    model = bundle["models"][str(company["category_code"])]
+    st.subheader(f"{company['name']} · {ticker}")
     st.caption(f"{model['name']} · Latest annual period shown by Yahoo: {data.index[-1]:%Y-%m-%d}")
+    if company.get("category_check"):
+        st.caption(company["category_check"])
     if not latest.feature_complete:
         st.warning("The latest annual period lacks a required input or a consecutive prior year. A new forecast cannot be calculated from these statements.")
         st.dataframe(raw, width="stretch")
         return
-    result = predict(bundle, COMPANIES[ticker]["category_code"], latest)
+    result = predict(bundle, company["category_code"], latest)
     forecast, baseline = result["forecast"], result["benchmark"]
     left, middle, right = st.columns(3)
     left.metric("Next-year cash-flow margin", f"{forecast:.2%}")
@@ -116,6 +121,196 @@ def forecast_view(bundle: dict, ticker: str, raw: pd.DataFrame, retrieved: str, 
         display.index = display.index.strftime("%Y-%m-%d")
         st.dataframe(display, width="stretch")
         st.caption("Amounts above are in US dollars. The model uses ratios, so Compustat's amounts in millions produce the same ratios.")
+
+
+def scenario_view(bundle, ticker, company):
+    st.subheader(f"What if the inputs changed? · {ticker}")
+    st.write("Move the five ratios to see how this category's fitted model responds.")
+    st.caption("These are hypothetical model inputs, not estimates of what a business action would cause.")
+    try:
+        reported, period = latest_inputs(decode_frame(company["records"]))
+    except ValueError as error:
+        st.warning(str(error))
+        return
+    model = bundle["models"][str(company["category_code"])]
+    keys = {feature: f"scenario_{ticker}_{feature}" for feature in FEATURES}
+    scales = {feature: 1 if feature == "current_ratio" else 100 for feature in FEATURES}
+    signature = (ticker, company["retrieved_at_utc"], tuple(reported))
+    if st.session_state.get("scenario_base") != signature:
+        for feature in FEATURES:
+            st.session_state[keys[feature]] = float(reported[feature] * scales[feature])
+        st.session_state["scenario_base"] = signature
+    if st.button("Reset to reported ratios", key="reset_scenario"):
+        for feature in FEATURES:
+            st.session_state[keys[feature]] = float(reported[feature] * scales[feature])
+
+    controls, output = st.columns([1, 1.5], gap="large")
+    changed = {}
+    with controls:
+        st.caption(f"Starting point: annual period ending {period:%Y-%m-%d}")
+        for feature in FEATURES:
+            scale = scales[feature]
+            step = 0.01 if feature == "current_ratio" else 0.1
+            lower = np.floor(min(model["feature_min"][feature], reported[feature]) * scale / step) * step
+            upper = np.ceil(max(model["feature_max"][feature], reported[feature]) * scale / step) * step
+            unit = "×" if feature == "current_ratio" else "%"
+            value = st.slider(f"{FEATURE_LABELS[feature]} ({unit})",
+                              min_value=float(lower), max_value=float(upper), step=step,
+                              format="%.2f", key=keys[feature],
+                              help=f"Reported: {format_ratio(feature, reported[feature])}")
+            changed[feature] = value / scale
+        st.caption("Slider ranges span the historical training values and the company's current value. "
+                   "Changing ratios independently may not describe a consistent set of statements.")
+    result = scenario_results(bundle, company["category_code"], reported, changed)
+    scenario, original = result["scenario"], result["original"]
+    with output:
+        c1, c2 = st.columns(2)
+        c1.metric("Scenario forecast", f"{scenario['forecast']:.2%}",
+                  f"{result['change_pp']:+.2f} pp vs original", delta_color="off")
+        c2.metric("Scenario 95% interval", f"± {scenario['half_width'] * 100:.2f} pp")
+        st.write(f"**Range: {scenario['lower']:.2%} to {scenario['upper']:.2%}**")
+        st.caption(f"Original forecast: {original['forecast']:.2%} · "
+                   f"Reported no-change benchmark: {result['reported_benchmark']:.2%}")
+        st.caption("The reported benchmark stays fixed. The scenario interval is recalculated for the changed inputs.")
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=["Original", "Scenario"],
+                                y=[original["forecast"], scenario["forecast"]], mode="markers",
+                                marker=dict(color=[NAVY, TEAL], size=13),
+                                error_y=dict(type="data", array=[original["half_width"], scenario["half_width"]],
+                                             visible=True, color=TEAL),
+                                hovertemplate="%{x}: %{y:.2%}<extra></extra>", name="Forecast + 95% interval"))
+        fig.add_hline(y=result["reported_benchmark"], line_dash="dash", line_color=MUTED)
+        fig.update_yaxes(tickformat=".0%", title="Next-year cash-flow margin")
+        st.plotly_chart(chart_style(fig, 290), width="stretch", key="scenario_chart")
+    if scenario["outside_training_range"]:
+        st.warning("Outside the training range: " + ", ".join(FEATURE_LABELS[f] for f in scenario["outside_training_range"]))
+    contributions = pd.DataFrame(result["contributions"])
+    if np.abs(contributions.forecast_change_pp).max() > 1e-9:
+        st.markdown("#### Which changes moved the forecast?")
+        fig = go.Figure(go.Bar(x=contributions.forecast_change_pp, y=contributions.label, orientation="h",
+                              marker_color=[TEAL if value >= 0 else "#BA6D45" for value in contributions.forecast_change_pp],
+                              hovertemplate="%{y}<br>%{x:+.2f} pp<extra></extra>"))
+        fig.update_xaxes(title="Contribution to the forecast change (percentage points)")
+        fig.update_yaxes(autorange="reversed")
+        st.plotly_chart(chart_style(fig, 280), width="stretch", key="scenario_contributions")
+
+
+def comparison_view(bundle, category, companies):
+    st.subheader(f"Compare retailers · {CATEGORIES[category]}")
+    candidates = [ticker for ticker, company in companies.items() if company["category_code"] == category]
+    chosen = st.multiselect("Choose two or three companies", candidates, default=candidates[:2],
+                            max_selections=3, key=f"compare_{category}",
+                            format_func=lambda ticker: f"{companies[ticker]['name']} ({ticker})")
+    st.caption("Comparisons stay within the category selected in the sidebar. Search for another ticker to add it here.")
+    if len(chosen) < 2:
+        st.info("Choose at least two companies to compare.")
+        return
+    selected = {ticker: companies[ticker] for ticker in chosen}
+    rows, unavailable = comparison_rows(bundle, selected)
+    for item in unavailable:
+        st.warning(f"{item['ticker']}: {item['reason']}")
+    if len(rows) < 2:
+        return
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=rows.ticker, y=rows.forecast, mode="markers", name="Forecast + 95% interval",
+                            marker=dict(color=TEAL, size=13),
+                            error_y=dict(type="data", array=(rows.upper - rows.lower) / 2, visible=True, color=TEAL),
+                            hovertemplate="%{x}<br>Forecast: %{y:.2%}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=rows.ticker, y=rows.benchmark, mode="markers", name="No-change benchmark",
+                            marker=dict(color=NAVY, size=11, symbol="diamond"),
+                            hovertemplate="%{x}<br>Benchmark: %{y:.2%}<extra></extra>"))
+    fig.update_yaxes(tickformat=".0%", title="Next-year cash-flow margin")
+    st.plotly_chart(chart_style(fig, 350), width="stretch", key="comparison_chart")
+    table = pd.DataFrame({
+        "Company": rows.ticker, "Latest annual period": rows.period_end,
+        "Forecast": rows.forecast.map(lambda value: f"{value:.2%}"),
+        "Benchmark": rows.benchmark.map(lambda value: f"{value:.2%}"),
+        "95% range": [f"{row.lower:.2%} to {row.upper:.2%}" for row in rows.itertuples()],
+        "Change vs benchmark (pp)": rows.change_pp.round(2),
+    })
+    st.dataframe(table, hide_index=True, width="stretch")
+    st.caption("Each forecast covers that company's next annual period. Fiscal year-end dates may differ. "
+               "Overlapping intervals do not establish a reliable ranking of future outcomes.")
+    for row in rows.itertuples():
+        if row.outside_training_range:
+            st.warning(f"{row.ticker} uses inputs outside its category's training range.")
+    measure = st.selectbox("Compare a financial input", FEATURES, format_func=FEATURE_LABELS.get, key="compare_measure")
+    values = [latest_inputs(decode_frame(selected[ticker]["records"]))[0][measure] for ticker in rows.ticker]
+    fig = go.Figure(go.Bar(x=rows.ticker, y=values, marker_color=TEAL))
+    fig.update_yaxes(title=FEATURE_LABELS[measure], tickformat=".2f" if measure == "current_ratio" else ".0%")
+    st.plotly_chart(chart_style(fig, 270), width="stretch", key="comparison_input_chart")
+    st.download_button("Download this comparison", rows.to_csv(index=False),
+                       "company_comparison.csv", "text/csv", key="download_comparison")
+    st.caption("CSV margins are decimals (0.08 means 8%); columns marked pp are percentage points. "
+               "Retrieval timestamps are included in the file.")
+
+
+def challenge_view(bundle, snapshot):
+    st.subheader("Can you beat the benchmark?")
+    st.write("Use an earlier year's financial ratios to guess the next year's cash-flow margin. Then reveal the result.")
+    cases = {case["id"]: case for case in historical_examples(bundle, snapshot["companies"])}
+    answers = st.session_state.setdefault("challenge_answers", {})
+    case_id = st.selectbox("Historical case", list(cases), key="challenge_case",
+                           format_func=lambda key: f"{cases[key]['name']} · predict period ending {cases[key]['target_period']}")
+    case = cases[case_id]
+    st.caption(f"Information through {case['input_period']} · {CATEGORIES[case['category_code']]}")
+    left, right = st.columns([1.2, 1], gap="large")
+    with left:
+        history = pd.DataFrame(case["history"])
+        fig = go.Figure(go.Scatter(x=history.period, y=history.margin, mode="lines+markers",
+                                  line=dict(color=NAVY, width=3),
+                                  hovertemplate="%{x}<br>Reported margin: %{y:.2%}<extra></extra>"))
+        fig.update_yaxes(tickformat=".0%", title="Previously reported cash-flow margin")
+        st.plotly_chart(chart_style(fig, 300), width="stretch", key="challenge_history")
+        st.caption(f"No-change benchmark: {case['benchmark']:.2%}")
+    with right:
+        st.dataframe(pd.DataFrame({
+            "Financial input": [FEATURE_LABELS[f] for f in FEATURES],
+            "Value": [format_ratio(f, case["inputs"][f]) for f in FEATURES],
+        }), hide_index=True, width="stretch")
+        answered = case_id in answers
+        with st.form(f"guess_form_{case_id}"):
+            guess = st.number_input("Your next-year margin (%)", value=None, step=0.1,
+                                    format="%.2f", placeholder="For 6.5%, enter 6.5",
+                                    key=f"guess_{case_id}", disabled=answered)
+            submitted = st.form_submit_button("Lock in my forecast", key="submit_guess", disabled=answered)
+        if submitted and guess is None:
+            st.warning("Enter a margin before revealing the answer.")
+        elif submitted:
+            answers[case_id] = float(guess) / 100
+            st.rerun()
+    if case_id in answers:
+        guess = answers[case_id]
+        st.markdown(f"#### Actual next-year margin: {case['actual']:.2%}")
+        your_error = abs(guess - case["actual"]) * 100
+        model_error = abs(case["forecast"] - case["actual"]) * 100
+        benchmark_error = abs(case["benchmark"] - case["actual"]) * 100
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Your absolute error", f"{your_error:.2f} pp")
+        c2.metric("Model absolute error", f"{model_error:.2f} pp")
+        c3.metric("Benchmark absolute error", f"{benchmark_error:.2f} pp")
+        st.write(f"Your guess: **{guess:.2%}** · Model: **{case['forecast']:.2%}** · Benchmark: **{case['benchmark']:.2%}**")
+        covered = case["lower"] <= case["actual"] <= case["upper"]
+        st.write(f"Model 95% interval: **{case['lower']:.2%} to {case['upper']:.2%}**. "
+                 f"The actual outcome was {'inside' if covered else 'outside'} the interval.")
+        if your_error < min(model_error, benchmark_error):
+            st.success("Your guess was closer than both the model and the benchmark.")
+        elif your_error < benchmark_error:
+            st.success("Your guess beat the no-change benchmark.")
+        else:
+            st.info("The no-change benchmark was at least as close. Try another company or year.")
+    def next_case():
+        remaining = [key for key in cases if key not in answers and key != case_id]
+        options = remaining or [key for key in cases if key != case_id]
+        st.session_state["challenge_case"] = random.choice(options)
+    st.button("Try another case", on_click=next_case, key="next_case")
+    if answers:
+        your_average = np.mean([abs(value - cases[key]["actual"]) * 100 for key, value in answers.items()])
+        model_average = np.mean([abs(cases[key]["forecast"] - cases[key]["actual"]) * 100 for key in answers])
+        st.caption(f"Your session: {len(answers)} of {len(cases)} cases answered · "
+                   f"Your average error: {your_average:.2f} pp · Model on the same cases: {model_average:.2f} pp")
+    st.caption("The challenge uses the original 16 historical cases. Statements are currently available, possibly restated values, "
+               "not a point-in-time archive. Refreshing a company does not change these cases.")
 
 
 def evidence_view(bundle: dict, evidence: dict) -> None:
@@ -173,6 +368,18 @@ def help_view() -> None:
     st.markdown("1. Select a retail category and a company in the sidebar.\n"
                 "2. Compare the next-year forecast with the no-change benchmark.\n"
                 "3. Read the interval and check the later-year evidence before judging precision.")
+    st.markdown("#### Try the interactive features")
+    st.markdown("- **What-if:** Change five ratios and see the forecast, interval and contributions update. Reset returns to reported values.\n"
+                "- **Compare:** Select two or three retailers in the same category. Each uses its own latest annual statements.\n"
+                "- **Challenge:** Guess a historical next-year margin, then compare your error with the model and benchmark.\n"
+                "- **Ticker search:** Add another eligible retailer from Yahoo. Added companies are available for forecasting, scenarios and comparisons during your session.")
+    st.markdown("#### Which tickers can be added?")
+    st.write("The app checks the company's Yahoo profile for a US location, equity security and USD financial statements. "
+             "Department Stores and Discount Stores map to general merchandise; Grocery Stores maps to food stores, excluding convenience-store businesses; "
+             "Apparel Retail maps to apparel. These are project category mappings, not Yahoo-supplied SIC codes.")
+    st.write("Yahoo's Specialty Retail label is too broad to use alone. Best Buy, RH, Williams-Sonoma and Arhaus have separately reviewed "
+             "business descriptions for the home/electronics category. Other ambiguous businesses need review before the app can forecast them. "
+             "An eligible company still needs complete annual inputs and consecutive prior-year sales.")
     st.markdown("#### What is cash-flow margin?")
     st.latex(r"\text{Operating cash-flow margin} = \frac{\text{Cash flow from operating activities}}{\text{Annual sales or revenue}}")
     st.write("A margin of 8% means the business generated eight cents of operating cash flow per dollar of revenue. "
@@ -225,6 +432,13 @@ def sources_view() -> None:
              "The checked overlap values matched the required financial aggregates for six of the eight companies. Walmart revenue and RH debt had small differences.")
     for ticker, note in SOURCE_NOTES.items():
         st.write(f"**{ticker}.** {note}")
+    st.write("Ticker eligibility uses Yahoo company profiles and the documented project mappings in retail_categories.py. "
+             "Home/electronics business descriptions were reviewed on December 4, 2026: "
+             "[Best Buy](https://finance.yahoo.com/quote/BBY/profile/), "
+             "[RH](https://finance.yahoo.com/quote/RH/profile/), "
+             "[Williams-Sonoma](https://finance.yahoo.com/quote/WSM/profile/) and "
+             "[Arhaus](https://finance.yahoo.com/quote/ARHS/profile/).")
+    st.caption("New ticker searches are not automatically added to the fixed 16-case evaluation or historical challenge.")
     st.caption("The distributable app contains fitted model parameters and public statement snapshots. The original WRDS file remains separate from the app.")
 
 
@@ -237,44 +451,67 @@ def source_code_view() -> None:
 
 def main() -> None:
     bundle, snapshot, evidence = read_json("models.json"), read_json("public_financials.json"), read_json("evaluation.json")
+    loaded = st.session_state.setdefault("loaded_companies", {})
     st.sidebar.markdown("### Choose a retailer")
+    with st.sidebar.form("ticker_search"):
+        search = st.text_input("Search another ticker", placeholder="COST, DG, ACI, ROST, WSM…", key="ticker_search_text")
+        submitted = st.form_submit_button("Add retailer", key="add_ticker", width="stretch")
+    if submitted:
+        try:
+            symbol = normalize_ticker(search)
+            with st.spinner(f"Checking {symbol}'s category and annual statements…"):
+                company = load_company(symbol)
+            loaded[symbol] = company
+            st.session_state["category"] = company["category_code"]
+            st.session_state[f"company_{company['category_code']}"] = symbol
+            st.sidebar.success(f"Added {symbol} to {CATEGORIES[company['category_code']]}. Choose it in Compare too.")
+        except ValueError as error:
+            st.sidebar.warning(str(error))
+        except Exception:
+            st.sidebar.warning("Yahoo could not load that ticker right now. Previously loaded companies are still available.")
+    st.sidebar.caption("US retailers with USD statements. A verified category and complete annual inputs are required.")
+    companies = {**snapshot["companies"], **loaded}
     category = st.sidebar.selectbox("Retail category", list(CATEGORIES), format_func=CATEGORIES.get, key="category")
-    candidates = [ticker for ticker, company in COMPANIES.items() if company["category_code"] == category]
-    ticker = st.sidebar.selectbox("Company", candidates, format_func=lambda symbol: f"{COMPANIES[symbol]['name']} ({symbol})", key=f"company_{category}")
-    selected = snapshot["companies"][ticker]
-    raw, retrieved, source_mode = decode_frame(selected["records"]), selected["retrieved_at_utc"], "Saved Yahoo snapshot"
-    cache_key = f"refreshed_{ticker}"
+    candidates = [ticker for ticker, company in companies.items() if company["category_code"] == category]
+    ticker = st.sidebar.selectbox("Company", candidates,
+                                  format_func=lambda symbol: f"{companies[symbol]['name']} ({symbol})",
+                                  key=f"company_{category}")
+    selected = companies[ticker]
     if st.sidebar.button("Refresh this company's data", key="refresh", width="stretch"):
         try:
             with st.spinner("Retrieving annual financial statements…"):
-                fresh, timestamp = fetch_annual(ticker)
-                if not with_features(fresh).iloc[-1].feature_complete:
-                    raise ValueError("The latest annual statements are incomplete.")
-                st.session_state[cache_key] = (fresh, timestamp)
+                fresh = load_company(ticker)
+                if fresh["category_code"] != category:
+                    raise ValueError("The company's current category differs from the saved category.")
+            loaded[ticker] = fresh
+            companies[ticker] = selected = fresh
         except Exception:
-            st.sidebar.warning("Yahoo could not provide complete annual data. Keeping the previously loaded statements.")
-    if cache_key in st.session_state:
-        raw, retrieved = st.session_state[cache_key]
-        source_mode = "Yahoo data refreshed this session"
+            st.sidebar.warning("Yahoo could not provide verified, complete annual data. Keeping the previously loaded statements.")
+    source_mode = "Yahoo data fetched this session" if ticker in loaded else "Saved Yahoo snapshot"
     st.sidebar.divider()
     st.sidebar.caption("FOUR CATEGORY MODELS")
     st.sidebar.write("915 annual examples · 126 companies")
     st.sidebar.caption("NEXT-YEAR TARGET")
     st.sidebar.write("Operating cash flow ÷ revenue")
-    st.sidebar.caption("First working version · AC420")
-    st.markdown('<div class="eyebrow">AC420 / COMPANY FORECAST</div>', unsafe_allow_html=True)
+    st.sidebar.caption("Ryan Fang · AC420")
     st.title("Retail cash-flow forecast")
     st.write("How much operating cash could a retailer generate for each dollar of revenue next year?")
-    forecast_tab, evidence_tab, help_tab, sources_tab, code_tab = st.tabs(["Company forecast", "Model evidence", "Concepts & help", "Sources", "Code"])
-    with forecast_tab:
-        forecast_view(bundle, ticker, raw, retrieved, source_mode)
-    with evidence_tab:
+    tabs = st.tabs(["Company forecast", "What-if", "Compare", "Challenge", "Model evidence", "Concepts & help", "Sources", "Code"])
+    with tabs[0]:
+        forecast_view(bundle, ticker, selected, source_mode)
+    with tabs[1]:
+        scenario_view(bundle, ticker, selected)
+    with tabs[2]:
+        comparison_view(bundle, category, companies)
+    with tabs[3]:
+        challenge_view(bundle, snapshot)
+    with tabs[4]:
         evidence_view(bundle, evidence)
-    with help_tab:
+    with tabs[5]:
         help_view()
-    with sources_tab:
+    with tabs[6]:
         sources_view()
-    with code_tab:
+    with tabs[7]:
         source_code_view()
 
 

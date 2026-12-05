@@ -17,6 +17,7 @@ from evaluate import evaluate
 from retail_cash_flow_data import CATEGORIES, FEATURES, financial_ratios, prepare_training_data
 from retail_cash_flow_model import predict
 from retail_cash_flow_yahoo import COMPANIES, decode_frame, with_features
+from retail_interactions import comparison_rows, historical_examples, latest_inputs, scenario_results
 
 ROOT = Path(__file__).resolve().parent
 
@@ -82,12 +83,108 @@ def check_original_training(path: Path, bundle: dict, snapshot: dict) -> None:
                                        rtol=1e-12, atol=1e-12)
 
 
-def check_streamlit(snapshot: dict) -> None:
+def check_interaction_calculations(bundle: dict, snapshot: dict, evidence: dict) -> None:
+    from copy import deepcopy
+    from retail_cash_flow_yahoo import normalize_ticker
+
+    company = snapshot["companies"]["TGT"]
+    inputs, _ = latest_inputs(decode_frame(company["records"]))
+    unchanged = scenario_results(bundle, 53, inputs, inputs)
+    assert unchanged["change_pp"] == 0
+    assert unchanged["original"] == unchanged["scenario"]
+    changed = inputs.copy()
+    changed["cash_margin"] += 0.01
+    scenario = scenario_results(bundle, 53, inputs, changed)
+    expected_change = bundle["models"]["53"]["coefficients"][1]
+    assert np.isclose(scenario["change_pp"], expected_change)
+    assert np.isclose(sum(row["forecast_change_pp"] for row in scenario["contributions"]), expected_change)
+    assert scenario["reported_benchmark"] == inputs["cash_margin"]
+    assert scenario["scenario"]["half_width"] != unchanged["scenario"]["half_width"]
+
+    rows, unavailable = comparison_rows(bundle, snapshot["companies"])
+    assert len(rows) == 8 and not unavailable
+    assert (rows.lower < rows.forecast).all() and (rows.forecast < rows.upper).all()
+    missing = deepcopy(snapshot["companies"])
+    missing["TGT"]["records"][-1]["total_debt"] = None
+    valid, unavailable = comparison_rows(bundle, missing)
+    assert len(valid) == 7 and unavailable[0]["ticker"] == "TGT"
+
+    examples = historical_examples(bundle, snapshot["companies"])
+    assert len(examples) == 16
+    expected = {(row["ticker"], row["input_period"]): row for row in evidence["records"]}
+    for question in examples:
+        reference = expected[question["ticker"], question["input_period"]]
+        assert all(question[key] == reference[key] for key in ["forecast", "actual", "lower", "upper"])
+        assert set(question["inputs"]) == set(FEATURES)
+        assert all(row["period"] <= question["input_period"] for row in question["history"])
+    # Changing a future outcome must not change the information shown before a guess.
+    changed_snapshot = deepcopy(snapshot["companies"])
+    changed_snapshot["TGT"]["records"][-1]["oancf"] *= 2
+    new_examples = {row["id"]: row for row in historical_examples(bundle, changed_snapshot)}
+    for question in examples:
+        new = new_examples[question["id"]]
+        assert new["inputs"] == question["inputs"] and new["history"] == question["history"]
+        assert new["forecast"] == question["forecast"]
+
+    assert normalize_ticker(" cost ") == "COST"
+    for invalid in ["", "https://finance.yahoo.com", "TGT WMT"]:
+        try:
+            normalize_ticker(invalid)
+        except ValueError:
+            continue
+        raise AssertionError(f"Invalid ticker accepted: {invalid}")
+    print("Interaction calculations passed: scenario changes, comparison inputs and historical questions.")
+
+
+def check_categories_and_loading(snapshot: dict) -> None:
+    from retail_categories import verified_category
+    from retail_cash_flow_yahoo import load_company
+
+    profile = {"symbol": "COST", "longName": "Costco Wholesale Corporation", "country": "United States",
+               "quoteType": "EQUITY", "financialCurrency": "USD", "industry": "Discount Stores"}
+    assert verified_category("COST", profile)[0] == 53
+    for industry, code in [("Grocery Stores", 54), ("Apparel Retail", 56), ("Department Stores", 53)]:
+        assert verified_category("COST", {**profile, "industry": industry})[0] == code
+    assert verified_category("WSM", {**profile, "symbol": "WSM", "longName": "Williams-Sonoma, Inc.",
+                                     "industry": "Specialty Retail"})[0] == 57
+    for changed in [{"industry": "Specialty Retail"}, {"industry": "Consumer Electronics"},
+                    {"industry": "Home Improvement Retail"}, {"country": "Canada"}, {"financialCurrency": "CAD"},
+                    {"quoteType": "ETF"}, {"symbol": "OTHER"},
+                    {"industry": "Grocery Stores", "longBusinessSummary": "Operates convenience stores."}]:
+        with patch("retail_cash_flow_yahoo.fetch_profile", return_value={**profile, **changed}), \
+             patch("retail_cash_flow_yahoo.fetch_annual") as annual:
+            try:
+                load_company("COST")
+            except ValueError:
+                assert not annual.called, "Unsupported companies must be rejected before fetching statements."
+            else:
+                raise AssertionError(f"Unsupported profile accepted: {changed}")
+    # Reuse saved statements as a controlled fixture, not as real Costco data.
+    raw = decode_frame(snapshot["companies"]["WMT"]["records"])
+    with patch("retail_cash_flow_yahoo.fetch_profile", return_value=profile), \
+         patch("retail_cash_flow_yahoo.fetch_annual", return_value=(raw, "2026-12-05T00:00:00+00:00")):
+        assert load_company("cost")["category_code"] == 53
+        raw.loc[raw.index[-1], "total_debt"] = np.nan
+        try:
+            load_company("COST")
+        except ValueError as error:
+            assert "missing" in str(error)
+        else:
+            raise AssertionError("Incomplete statements accepted.")
+    print("Ticker checks passed: category matches, exclusions and missing financial inputs.")
+
+
+def check_streamlit(bundle: dict, snapshot: dict) -> None:
+    from copy import deepcopy
     from streamlit.testing.v1 import AppTest
+
+    def metric(app, label):
+        return next(item.value for item in app.metric if item.label == label)
 
     app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
     assert not app.exception, [error.value for error in app.exception]
-    assert [tab.label for tab in app.tabs] == ["Company forecast", "Model evidence", "Concepts & help", "Sources", "Code"]
+    assert [tab.label for tab in app.tabs] == ["Company forecast", "What-if", "Compare", "Challenge",
+                                              "Model evidence", "Concepts & help", "Sources", "Code"]
     visited = []
     for code in CATEGORIES:
         app.selectbox(key="category").set_value(code).run()
@@ -96,31 +193,85 @@ def check_streamlit(snapshot: dict) -> None:
                 continue
             app.selectbox(key=f"company_{code}").set_value(ticker).run()
             assert not app.exception, (ticker, [error.value for error in app.exception])
-            assert len(app.metric) == 6, ticker
-            assert len(app.get("plotly_chart")) == 2, ticker
+            assert len(app.slider) == 5
+            assert metric(app, "Scenario forecast") == metric(app, "Next-year cash-flow margin")
+            selected = app.multiselect(key=f"compare_{code}").value
+            assert all(COMPANIES[symbol]["category_code"] == code for symbol in selected)
             visited.append(ticker)
-    # Verify network failure does not discard an already usable forecast.
-    before = app.metric[0].value
-    with patch("retail_cash_flow_yahoo.fetch_annual", side_effect=ConnectionError("simulated outage")):
+
+    # A failed refresh retains the forecast; a successful one resets the scenario to the new inputs.
+    before = metric(app, "Next-year cash-flow margin")
+    with patch("retail_cash_flow_yahoo.load_company", side_effect=ConnectionError("simulated outage")):
         app.button(key="refresh").click().run()
     assert not app.exception
-    assert app.metric[0].value == before
+    assert metric(app, "Next-year cash-flow margin") == before
     assert any("Keeping the previously loaded" in message.value for message in app.warning)
-    # Verify a successful refresh changes inputs and displays its provenance.
-    fresh = decode_frame(snapshot["companies"]["RH"]["records"])
-    fresh.loc[fresh.index[-1], "oancf"] *= 1.2
-    with patch("retail_cash_flow_yahoo.fetch_annual", return_value=(fresh, "2026-12-05T00:00:00+00:00")):
+    fresh = deepcopy(snapshot["companies"]["RH"])
+    fresh["records"][-1]["oancf"] *= 1.2
+    fresh["retrieved_at_utc"] = "2026-12-05T00:00:00+00:00"
+    with patch("retail_cash_flow_yahoo.load_company", return_value=fresh):
         app.button(key="refresh").click().run()
     assert not app.exception
-    assert app.metric[0].value != before
-    assert any("refreshed this session" in message.value for message in app.caption)
-    # Every delivered Python module must be visible through the source tab.
+    assert metric(app, "Next-year cash-flow margin") != before
+    assert metric(app, "Scenario forecast") == metric(app, "Next-year cash-flow margin")
+    assert any("fetched this session" in message.value for message in app.caption)
+    original = metric(app, "Scenario forecast")
+    benchmark = metric(app, "Prior-year-margin benchmark")
+    slider = app.slider(key="scenario_RH_cash_margin")
+    slider.set_value(slider.value + 1.0).run()
+    assert not app.exception
+    assert metric(app, "Scenario forecast") != original
+    assert metric(app, "Prior-year-margin benchmark") == benchmark
+    app.button(key="reset_scenario").click().run()
+    assert metric(app, "Scenario forecast") == original
+
+    # The challenge reveals the answer only after a submitted numeric guess.
+    case_id = app.selectbox(key="challenge_case").value
+    assert not any("Actual next-year margin:" in text.value for text in app.markdown)
+    app.button(key="submit_guess").click().run()
+    assert any("Enter a margin" in text.value for text in app.warning)
+    app.number_input(key=f"guess_{case_id}").set_value(8.1)
+    app.button(key="submit_guess").click().run()
+    assert not app.exception
+    case = next(row for row in historical_examples(bundle, snapshot["companies"]) if row["id"] == case_id)
+    assert metric(app, "Your absolute error") == f"{abs(0.081 - case['actual']) * 100:.2f} pp"
+    assert app.button(key="submit_guess").disabled
+    app.button(key="next_case").click().run()
+    assert app.selectbox(key="challenge_case").value != case_id
+    assert not any("Actual next-year margin:" in text.value for text in app.markdown)
+    app.selectbox(key="challenge_case").set_value(case_id).run()
+    assert app.button(key="submit_guess").disabled
+
+    # Custom search adds a new company and makes it available to the same-category comparison.
+    profile = {"symbol": "COST", "longName": "Costco Wholesale Corporation", "country": "United States",
+               "quoteType": "EQUITY", "financialCurrency": "USD", "industry": "Discount Stores"}
+    raw = decode_frame(snapshot["companies"]["WMT"]["records"])
+    app.text_input(key="ticker_search_text").set_value("cost")
+    with patch("retail_cash_flow_yahoo.fetch_profile", return_value=profile), \
+         patch("retail_cash_flow_yahoo.fetch_annual", return_value=(raw, "2026-12-05T00:00:00+00:00")):
+        app.button(key="add_ticker").click().run()
+    assert not app.exception, [error.value for error in app.exception]
+    assert app.selectbox(key="category").value == 53
+    assert app.selectbox(key="company_53").value == "COST"
+    app.multiselect(key="compare_53").set_value(["WMT", "TGT", "COST"]).run()
+    assert not app.exception
+    assert app.multiselect(key="compare_53").value == ["WMT", "TGT", "COST"]
+    before = metric(app, "Next-year cash-flow margin")
+    app.text_input(key="ticker_search_text").set_value("UNKNOWN")
+    with patch("retail_cash_flow_yahoo.load_company", side_effect=ValueError("Retail category has not been verified.")):
+        app.button(key="add_ticker").click().run()
+    assert not app.exception
+    assert metric(app, "Next-year cash-flow margin") == before
+    assert app.selectbox(key="company_53").value == "COST"
+    assert any("not been verified" in text.value for text in app.warning)
+    app.multiselect(key="compare_53").set_value([]).run()
+    assert any("at least two" in text.value for text in app.info)
+
     for source in sorted(path.name for path in ROOT.glob("*.py")):
         app.selectbox(key="source_file").set_value(source).run()
         assert not app.exception
-        # Streamlit trims the final display newline in code blocks.
         assert (ROOT / source).read_text().strip() == app.code[0].value.strip()
-    print("Streamlit checks passed for " + ", ".join(visited) + "; refresh success/failure and full source view.")
+    print("Streamlit checks passed for " + ", ".join(visited) + "; sliders, reset, comparisons, challenge, search and refresh.")
 
 
 def main() -> None:
@@ -129,10 +280,12 @@ def main() -> None:
     args = parser.parse_args()
     bundle, snapshot, evidence = [json.loads((ROOT / name).read_text()) for name in ["models.json", "public_financials.json", "evaluation.json"]]
     check_public_data_and_models(bundle, snapshot, evidence)
+    check_interaction_calculations(bundle, snapshot, evidence)
     if args.wrds_csv:
         check_original_training(args.wrds_csv, bundle, snapshot)
         print("Training sample and all eight prediction intervals match independent statsmodels fits.")
-    check_streamlit(snapshot)
+    check_categories_and_loading(snapshot)
+    check_streamlit(bundle, snapshot)
     print("All checks passed.")
 
 

@@ -1,7 +1,8 @@
-"""Annual Yahoo statement inputs for the eight approved dashboard companies."""
+"""Annual statements and company information from Yahoo Finance."""
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -66,16 +67,48 @@ def with_features(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def normalize_ticker(ticker: str) -> str:
+    ticker = ticker.strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,19}", ticker):
+        raise ValueError("Enter a stock ticker, such as COST or TGT.")
+    return ticker
+
+
+def fetch_profile(ticker: str) -> dict:
+    import yfinance as yf
+
+    ticker = normalize_ticker(ticker)
+    info = yf.Ticker(ticker).get_info()
+    if not info.get("symbol") or not (info.get("longName") or info.get("shortName")):
+        raise ValueError("Yahoo did not return a company profile for that ticker.")
+    fields = ["symbol", "longName", "shortName", "country", "quoteType", "sector",
+              "industry", "industryKey", "financialCurrency", "longBusinessSummary"]
+    return {field: info.get(field) for field in fields}
+
+
 def fetch_annual(ticker: str) -> tuple[pd.DataFrame, str]:
     import yfinance as yf
 
-    if ticker not in COMPANIES:
-        raise ValueError("Select one of the eight approved companies.")
-    company = yf.Ticker(ticker)
+    company = yf.Ticker(normalize_ticker(ticker))
     tables = {"income": company.get_income_stmt(freq="yearly"),
               "cash": company.get_cash_flow(freq="yearly"),
               "balance": company.get_balance_sheet(freq="yearly")}
     return align_statements(tables), datetime.now(timezone.utc).isoformat()
+
+
+def load_company(ticker: str) -> dict:
+    # Check category before spending time on financial statements or forecasting.
+    from retail_categories import verified_category
+
+    ticker = normalize_ticker(ticker)
+    profile = fetch_profile(ticker)
+    code, category_check = verified_category(ticker, profile)
+    annual, retrieved = fetch_annual(ticker)
+    if annual.empty or not with_features(annual).iloc[-1].feature_complete:
+        raise ValueError("The latest annual period is missing a required input or consecutive prior-year sales.")
+    return {"name": profile.get("longName") or profile["shortName"], "category_code": code,
+            "category_check": category_check, "industry": profile.get("industry"),
+            "retrieved_at_utc": retrieved, "records": encode_frame(annual)}
 
 
 def encode_frame(frame: pd.DataFrame) -> list[dict]:
