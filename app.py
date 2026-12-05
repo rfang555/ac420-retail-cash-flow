@@ -19,7 +19,7 @@ st.set_page_config(page_title="Retail cash-flow forecast | AC420", page_icon="ðŸ
 st.markdown("""
 <style>
   .stApp {background:#F5F7FA;color:#17324D;}
-  .block-container {max-width:1320px;padding-top:2rem;padding-bottom:3rem;}
+  .block-container {max-width:1320px;padding-top:5rem;padding-bottom:3rem;}
   h1,h2,h3 {color:#17324D;letter-spacing:-.025em;}
   [data-testid="stSidebar"] {background:#EAF0F5;border-right:1px solid #D7E1EB;}
   [data-testid="stMetric"] {background:white;border:1px solid #DDE5ED;
@@ -28,7 +28,7 @@ st.markdown("""
   [data-testid="stTabs"] [role="tablist"] {gap:18px;border-bottom:1px solid #D7E1EB;}
   [data-testid="stTabs"] [role="tab"] {font-weight:600;}
   .eyebrow {color:#007F79;font-size:.76rem;font-weight:700;letter-spacing:.13em;margin-bottom:.3rem;}
-  @media(max-width:640px) {.block-container {padding:1rem;} h1 {font-size:2rem!important;}}
+  @media(max-width:640px) {.block-container {padding:5rem 1rem 2rem;} h1 {font-size:2rem!important;}}
 </style>
 """, unsafe_allow_html=True)
 
