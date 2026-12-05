@@ -1,0 +1,301 @@
+{
+  "method": "Retrospective check on currently available Yahoo annual statements",
+  "limitations": [
+    "Only eight selected companies and two outcomes per company in the initial snapshot.",
+    "Repeated company observations are dependent; 16 checks are not 16 independent firms.",
+    "Statements can be restated and are not a point-in-time historical archive.",
+    "Nominal OLS interval coverage is not guaranteed under dependence or distribution shifts.",
+    "Yahoo and Compustat field definitions are not identical for every firm."
+  ],
+  "summary": {
+    "all": {
+      "checks": 16,
+      "companies": 8,
+      "model": {
+        "mae_pp": 1.611213051419839,
+        "rmse_pp": 2.9716028423423606
+      },
+      "benchmark": {
+        "mae_pp": 1.8885157278330325,
+        "rmse_pp": 3.6284645011585535
+      },
+      "covered": 16,
+      "coverage": 1.0,
+      "mean_interval_width_pp": 16.258292283889215
+    },
+    "53": {
+      "checks": 4,
+      "companies": 2,
+      "model": {
+        "mae_pp": 0.4093394356315266,
+        "rmse_pp": 0.49235187947034387
+      },
+      "benchmark": {
+        "mae_pp": 0.6002257342648982,
+        "rmse_pp": 0.691916769375094
+      },
+      "covered": 4,
+      "coverage": 1.0,
+      "mean_interval_width_pp": 14.985005140275229
+    },
+    "54": {
+      "checks": 4,
+      "companies": 2,
+      "model": {
+        "mae_pp": 0.7819119448398837,
+        "rmse_pp": 0.9466975876828585
+      },
+      "benchmark": {
+        "mae_pp": 0.8460079437333672,
+        "rmse_pp": 0.9805334691665857
+      },
+      "covered": 4,
+      "coverage": 1.0,
+      "mean_interval_width_pp": 7.086702258967323
+    },
+    "56": {
+      "checks": 4,
+      "companies": 2,
+      "model": {
+        "mae_pp": 0.8896441972481444,
+        "rmse_pp": 1.1802329467838177
+      },
+      "benchmark": {
+        "mae_pp": 0.9168298282253531,
+        "rmse_pp": 1.1483402161397416
+      },
+      "covered": 4,
+      "coverage": 1.0,
+      "mean_interval_width_pp": 19.3790871679871
+    },
+    "57": {
+      "checks": 4,
+      "companies": 2,
+      "model": {
+        "mae_pp": 4.363956627959801,
+        "rmse_pp": 5.72626381736401
+      },
+      "benchmark": {
+        "mae_pp": 5.19099940510851,
+        "rmse_pp": 7.064286134689687
+      },
+      "covered": 4,
+      "coverage": 1.0,
+      "mean_interval_width_pp": 23.582374568327207
+    }
+  },
+  "records": [
+    {
+      "ticker": "WMT",
+      "category_code": 53,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.053515128820752295,
+      "forecast": 0.053427067762837066,
+      "benchmark": 0.05512208293153327,
+      "lower": -0.02146881157233732,
+      "upper": 0.12832294709801145,
+      "half_width": 0.07489587933517439,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "WMT",
+      "category_code": 53,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.05828260860420409,
+      "forecast": 0.055097029042282655,
+      "benchmark": 0.053515128820752295,
+      "lower": -0.01981312395435285,
+      "upper": 0.13000718203891815,
+      "half_width": 0.0749101529966355,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "TGT",
+      "category_code": 53,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.06913086725597282,
+      "forecast": 0.07497220838046224,
+      "benchmark": 0.08026105090678881,
+      "lower": -3.329404512678047e-05,
+      "upper": 0.14997771080605127,
+      "half_width": 0.07500550242558902,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "TGT",
+      "category_code": 53,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.06262645543042565,
+      "forecast": 0.06988505111136063,
+      "benchmark": 0.06913086725597282,
+      "lower": -0.005003516936745056,
+      "upper": 0.14477361915946632,
+      "half_width": 0.07488856804810569,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "KR",
+      "category_code": 54,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.039382013689226024,
+      "forecast": 0.04494525708316896,
+      "benchmark": 0.04524157052499683,
+      "lower": 0.009570778548976089,
+      "upper": 0.08031973561736183,
+      "half_width": 0.03537447853419287,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "KR",
+      "category_code": 54,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.049518429715121715,
+      "forecast": 0.04066745788791293,
+      "benchmark": 0.039382013689226024,
+      "lower": 0.005241299755166032,
+      "upper": 0.07609361602065982,
+      "half_width": 0.035426158132746896,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "SFM",
+      "category_code": 54,
+      "input_period": "2023-12-31",
+      "target_period": "2024-12-31",
+      "actual": 0.08358463019267316,
+      "forecast": 0.06783785812342669,
+      "benchmark": 0.06801841172003796,
+      "lower": 0.032436094916181296,
+      "upper": 0.10323962133067208,
+      "half_width": 0.03540176320724539,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "SFM",
+      "category_code": 54,
+      "input_period": "2024-12-31",
+      "target_period": "2025-12-31",
+      "actual": 0.08130650377764018,
+      "forecast": 0.08242199428083732,
+      "benchmark": 0.08358463019267316,
+      "lower": 0.04689034897567603,
+      "upper": 0.11795363958599861,
+      "half_width": 0.03553164530516129,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "TJX",
+      "category_code": 56,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.10851667849538679,
+      "forecast": 0.09485397858663115,
+      "benchmark": 0.1117177269122231,
+      "lower": -0.0021004417360954014,
+      "upper": 0.1918083989093577,
+      "half_width": 0.09695442032272655,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "TJX",
+      "category_code": 56,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.1138607301397999,
+      "forecast": 0.09476445136619156,
+      "benchmark": 0.10851667849538679,
+      "lower": -0.002267489096579006,
+      "upper": 0.19179639182896213,
+      "half_width": 0.09703194046277057,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "AEO",
+      "category_code": 56,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.08947816445885376,
+      "forecast": 0.08993048594847114,
+      "benchmark": 0.11036400298758783,
+      "lower": -0.0068205741896772,
+      "upper": 0.18668154608661947,
+      "half_width": 0.09675106013814834,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "AEO",
+      "category_code": 56,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.08223590991982313,
+      "forecast": 0.08461037763776755,
+      "benchmark": 0.08947816445885376,
+      "lower": -0.012233944798328997,
+      "upper": 0.1814547000738641,
+      "half_width": 0.09684432243609654,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "BBY",
+      "category_code": 57,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.05052013099595454,
+      "forecast": 0.037406316989283164,
+      "benchmark": 0.03383043358188346,
+      "lower": -0.0783644535011891,
+      "upper": 0.15317708747975545,
+      "half_width": 0.11577077049047227,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "BBY",
+      "category_code": 57,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.04706051665827157,
+      "forecast": 0.04640934474110758,
+      "benchmark": 0.05052013099595454,
+      "lower": -0.06909401651759772,
+      "upper": 0.1619127059998129,
+      "half_width": 0.1155033612587053,
+      "outside_training_range": []
+    },
+    {
+      "ticker": "RH",
+      "category_code": 57,
+      "input_period": "2024-01-31",
+      "target_period": "2025-01-31",
+      "actual": 0.0053745135192830125,
+      "forecast": 0.08290728661440953,
+      "benchmark": 0.06675654957898747,
+      "lower": -0.038037538345189775,
+      "upper": 0.20385211157400884,
+      "half_width": 0.12094482495959931,
+      "outside_training_range": [
+        "debt_assets"
+      ]
+    },
+    {
+      "ticker": "RH",
+      "category_code": 57,
+      "input_period": "2025-01-31",
+      "target_period": "2026-01-31",
+      "actual": 0.1314831419121649,
+      "forecast": 0.04822263581273471,
+      "benchmark": 0.0053745135192830125,
+      "lower": -0.07120589884503253,
+      "upper": 0.16765117047050196,
+      "half_width": 0.11942853465776725,
+      "outside_training_range": [
+        "debt_assets"
+      ]
+    }
+  ]
+}
